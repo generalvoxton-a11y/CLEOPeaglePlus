@@ -101,6 +101,14 @@ ThiscallEvent <AddressList<0x4F77DA, H_CALL>, PRIORITY_AFTER, ArgPickN<CVehicle*
 CdeclEvent <AddressList<0x53EB9D, H_CALL>, PRIORITY_AFTER, ArgPickNone, void()> drawAfterFade;
 CdeclEvent <AddressList<0x57C2B0, H_CALL>, PRIORITY_AFTER, ArgPickNone, void()> onMenu;
 CdeclEvent <AddressList<0x53BF4E, H_CALL>, PRIORITY_BEFORE, ArgPickNone, void()> beforeGameProcess;
+// Some limit adjusters (fastman92 Limit Adjuster with a custom 'Cover points' limit) NOP the CCover::Update call at 0x53BF4E.
+// plugin-sdk hooks read the original target from that call, so on a NOPed call they store null and crash on the first frame.
+// Only use the 0x53BF4E hook if it is still a real call/jmp; otherwise fall back to hooking the call to CGame::Process.
+static bool IsHookableBranch(uintptr_t address)
+{
+	uint8_t opcode = *reinterpret_cast<uint8_t*>(address);
+	return opcode == 0xE8 || opcode == 0xE9;
+}
 ThiscallEvent <AddressList<0x53E98B, H_CALL>, PRIORITY_BEFORE, ArgPickNone, void(void*)> afterGameProcess;
 CdeclEvent <AddressList<0x53E298, H_CALL>, PRIORITY_AFTER, ArgPickNone, void()> beforeHud;
 ThiscallEvent <AddressList<0x53E52B, H_JUMP>, PRIORITY_AFTER, ArgPickNone, void(void*)> afterHud;
@@ -982,7 +990,7 @@ public:
 					for (auto scriptEvent : scriptEvents[ScriptEvent::List::CarProcess]) scriptEvent->RunScriptEvent(ref);
 				}
 			};
-			beforeGameProcess += []
+			auto beforeGameProcessHandler = []
 			{
 				// clear stuff that failed to be drawn
 				for (unsigned int i = 0; i < DrawEvent::TOTAL_DRAW_EVENT; ++i) {
@@ -1042,6 +1050,13 @@ public:
 					}
 				}
 			};
+			if (IsHookableBranch(0x53BF4E)) {
+				beforeGameProcess += beforeGameProcessHandler;
+			}
+			else {
+				// 0x53BF4E was modified by another mod (e.g. fastman92 Limit Adjuster NOPs it). Hook the CGame::Process call instead.
+				Events::gameProcessEvent.before += beforeGameProcessHandler;
+			}
 
 			Events::processScriptsEvent.after += []
 			{
@@ -1272,13 +1287,13 @@ public:
 
 			startSaveGame += []
 			{
-				currentSaveSlot = FrontEndMenuManager.m_bSelectedSaveGame;
+				currentSaveSlot = FrontEndMenuManager.m_nSelectedSaveGame;
 				for (auto scriptEvent : scriptEvents[ScriptEvent::List::SaveConfirmation]) scriptEvent->RunScriptEvent(currentSaveSlot + 1);
 			};
 
 			loadingEvent += []
 			{
-				currentSaveSlot = FrontEndMenuManager.m_bSelectedSaveGame;
+				currentSaveSlot = FrontEndMenuManager.m_nSelectedSaveGame;
 			};
 
 			// Fixes corrupted old saves with deleted LOD objects
@@ -1600,7 +1615,7 @@ public:
 	static void __fastcall MyDoBulletImpact(CWeapon* weapon, int i, CEntity* owner, CEntity* victim, CVector* startPoint, CVector* endPoint, CColPoint* colPoint, int a7)
 	{
 		if (scriptEvents[ScriptEvent::List::BulletImpact].size() > 0) {
-			for (auto scriptEvent : scriptEvents[ScriptEvent::List::BulletImpact]) scriptEvent->RunScriptEvent((DWORD)owner, (DWORD)victim, (DWORD)weapon->m_nType, (DWORD)colPoint);
+			for (auto scriptEvent : scriptEvents[ScriptEvent::List::BulletImpact]) scriptEvent->RunScriptEvent((DWORD)owner, (DWORD)victim, (DWORD)weapon->m_eWeaponType, (DWORD)colPoint);
 		}
 		weapon->DoBulletImpact(owner, victim, startPoint, endPoint, colPoint, a7);
 		return;
